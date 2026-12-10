@@ -2,6 +2,7 @@
 
 import logging
 from pathlib import Path
+from typing import Any
 
 import aiofiles
 import aiohttp
@@ -55,23 +56,26 @@ async def handle_webhook(
     """Handle incoming webhook with Plex inbound messages."""
     _LOGGER.debug("Received message - webhook_id: %s", webhook_id)
 
-    data = {}
+    if not request.content_type.startswith("multipart/"):
+        _LOGGER.warning("Unexpected webhook content type: %s", request.content_type)
+        return
+
+    data: dict[str, Any] = {}
     try:
         reader = await request.multipart()
-        while True:
-            part = await reader.next()
-            if part is None:
-                break
+        while (part := await reader.next()) is not None:
+            if not isinstance(part, aiohttp.BodyPartReader):
+                continue
             if part.headers[aiohttp.hdrs.CONTENT_TYPE] == "application/json":
-                data = await part.json()
+                data = await part.json() or {}
                 continue
             async with aiofiles.open(
                 file=f"{THUMBNAIL_DIRECTORY}/{webhook_id}.png",
                 mode="wb",
             ) as file:
                 await file.write(await part.read(decode=False))
-    except ValueError:
-        _LOGGER.warning("Issue decoding webhook: %s", part.text())
+    except ValueError as err:
+        _LOGGER.warning("Issue decoding webhook: %s", err)
         return
 
     data["webhook_id"] = webhook_id
